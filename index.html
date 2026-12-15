@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0A185C">
+  <title>Budgetmanager</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#overblik">
+        <span class="brand-icon" aria-hidden="true"></span>
+        Budgetmanager
+      </a>
+      <button class="settings-button" type="button" data-action="settings">
+        <span class="icon" style="--icon: url('assets/icons/tune.svg')" aria-hidden="true"></span>
+        <span>Budgetindstillinger</span>
+      </button>
+    </div>
+  </header>
+  <main id="main" class="page"></main>
+  <nav id="navigation" class="navigation" aria-label="Hovedmenu"></nav>
+  <dialog id="payment-dialog" aria-labelledby="payment-title"></dialog>
+  <dialog id="category-dialog" aria-labelledby="category-title"></dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title"></dialog>
+  <dialog id="shortcut-dialog" aria-labelledby="shortcut-title"></dialog>
+  <div id="status" class="toast" role="status"></div>
+  <noscript>Slå JavaScript til for at åbne Budgetmanager.</noscript>
+</body>
+</html>
