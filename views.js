@@ -25,6 +25,57 @@ export function formatDate(date) {
   return longDate.format(dateFromString(date));
 }
 
+function categoryOptions(categories, selected) {
+  return categories.map(category => `<option value="${escape(category.id)}" ${category.id === selected ? 'selected' : ''}>
+    ${escape(category.name)}</option>`).join('');
+}
+
+const startChoices = [
+  ['single', 'restaurant', 'Ét budget', 'Følg forbruget i én kategori, fx Mad.'],
+  ['full', 'account_balance_wallet', 'Hele min økonomi', 'Saml indtægter, udgifter og faste betalinger.'],
+  ['example', 'receipt_long', 'Prøv med eksempeldata', 'Se, hvordan appen virker med et udfyldt budget.'],
+];
+
+export function startView(choice, categories) {
+  if (!choice) {
+    return `<section class="start">
+      <div class="start-heading"><h1>Hvordan vil du starte?</h1>
+        <p>Vælg, hvad du vil følge i Budgetmanager.</p></div>
+      <div class="start-choices">${startChoices.map(([key, symbol, title, description]) => `<button class="start-choice"
+        data-action="start-choice" data-id="${key}" aria-labelledby="start-${key}-label" aria-describedby="start-${key}-description">
+        <span class="start-choice-icon">${icon(symbol)}</span>
+        <strong id="start-${key}-label">${title}</strong>
+        <span class="start-choice-description" id="start-${key}-description">${description}</span>${icon('arrow_forward', 'start-arrow')}
+      </button>`).join('')}</div>
+      <p class="form-error" role="alert"></p>
+    </section>`;
+  }
+
+  const isSingle = choice === 'single';
+  const title = isSingle ? 'Sæt dit kategoribudget' : 'Sæt dit månedsbudget';
+  const description = isSingle
+    ? 'Vælg en kategori. Tilføj en grænse, hvis du vil se, hvor meget du har tilbage.'
+    : 'Tilføj en startsaldo eller en grænse for dine månedlige udgifter. Du kan også gå direkte til overblikket.';
+  const firstField = isSingle
+    ? `<label class="field"><span>Kategori</span><select name="categoryId">
+      ${categoryOptions(categories.filter(category => category.type === 'expense'), 'mad')}
+      </select></label>`
+    : `<label class="field"><span>Startsaldo <small>(valgfri)</small></span>
+      <input name="startBalance" inputmode="decimal" placeholder="0,00" maxlength="16"></label>`;
+
+  return `<section class="start start-setup">
+    <button class="text-link back-link" data-action="start-choice" data-id="">${icon('arrow_back')} Tilbage</button>
+    <div class="start-heading"><h1>${title}</h1><p>${description}</p></div>
+    <form id="start-form" class="panel form-stack start-form">
+      ${firstField}
+      <label class="field"><span>Månedlig budgetgrænse <small>(valgfri)</small></span>
+        <input name="monthlyLimit" inputmode="decimal" placeholder="Fx 1.500,00" maxlength="16"></label>
+      <p class="form-error" role="alert"></p>
+      <button class="button primary">Gå til overblik ${icon('arrow_forward')}</button>
+    </form>
+  </section>`;
+}
+
 function monthName(month) {
   return monthFormat.format(dateFromString(month + '-01'));
 }
@@ -114,16 +165,20 @@ function sectionHeading(title, action = '') {
   return `<div class="section-heading"><h2>${title}</h2>${action}</div>`;
 }
 
-function paymentButton(category, label = 'Tilføj betaling') {
-  return `<button class="button primary" data-action="payment" ${category ? `data-id="${escape(category.id)}"` : ''}>
+function paymentButton(category, label = 'Tilføj betaling', type = 'expense', variant = 'primary') {
+  return `<button class="button ${variant}" data-action="payment" data-type="${type}" ${category ? `data-id="${escape(category.id)}"` : ''}>
     ${icon('add')}${label}</button>`;
 }
 
+function categoryAmount(category, transactions) {
+  const entries = transactions.filter(transaction => transaction.categoryId === category.id);
+  return totals(entries)[category.type];
+}
+
 function categoryCards(categories, transactions, highlight = false) {
-  return `<div class="category-list">${categories.map((category, index) => {
-    const categoryTotals = totals(transactions.filter(transaction => transaction.categoryId === category.id));
-    return categoryCard(category, categoryTotals[category.type], highlight && index === 0);
-  }).join('')}</div>`;
+  return `<div class="category-list">${categories.map((category, index) =>
+    categoryCard(category, categoryAmount(category, transactions), highlight && index === 0),
+  ).join('')}</div>`;
 }
 
 export function transactionList(state, items, planned = false) {
@@ -152,32 +207,109 @@ function byNewest(first, second) {
   return second.date.localeCompare(first.date);
 }
 
-function overview(state, month, currentTransactions) {
-  const expenses = state.categories.filter(category => category.type === 'expense');
-  const recent = [...currentTransactions].reverse().sort(byNewest).slice(0, 5);
-  return `${pageHeading('Dit budgetoverblik', 'Få overblik over dit budget, dine kategorier og seneste betalinger.', month)}
-    <div class="dashboard">
-      <div class="stack">
-        ${summary(state, month, totals(currentTransactions))}
-        <section>
-          ${sectionHeading('Budgetkategorier', `<a class="text-link" href="#budget">Se alle ${icon('chevron_right')}</a>`)}
-          ${categoryCards(expenses.slice(0, 3), currentTransactions, true)}
-        </section>
+function recentActivity(state, month, transactions) {
+  const recent = [...transactions].reverse().sort(byNewest).slice(0, 5);
+  return `<section class="panel activity">
+    <div class="panel-heading">${sectionHeading('Seneste transaktioner')}
+      <p>Registrerede betalinger i ${monthName(month).split(' ')[0]}.</p>
+    </div>
+    ${transactionList(state, recent)}
+    <a class="activity-link" href="#historik">Se hele historikken ${icon('arrow_forward')}</a>
+  </section>`;
+}
+
+function overviewWidget(widget, state, month, transactions) {
+  if (widget.type === 'recent') return recentActivity(state, month, transactions);
+  if (widget.type === 'history') {
+    return `<a class="button secondary widget-history" href="#historik">
+      ${icon('history')} Åbn historik ${icon('chevron_right')}</a>`;
+  }
+  const category = state.categories.find(item => item.id === widget.categoryId);
+  if (!category) return '';
+  return categoryCard(category, categoryAmount(category, transactions), widget.size === 'large');
+}
+
+function overview(state, month, transactions) {
+  const category = state.categories.find(item => item.id === state.overviewCategoryId);
+  const statusCard = category ? categoryCard(category, categoryAmount(category, transactions), true)
+    : summary(state, month, totals(transactions));
+  const hasExamples = state.transactions.some(transaction => transaction.example);
+  return `${pageHeading('Dit budgetoverblik', 'Se din budgetstatus og registrér en betaling.', month)}
+    ${hasExamples ? `<div class="example-note">
+      <span>${icon('receipt_long')} Viser eksempeldata</span><button class="text-link" data-action="clear-examples">Fjern eksempler</button>
+    </div>` : ''}
+    <div class="overview-fixed">
+      ${statusCard}
+      <section class="panel quick-add">
+        <h2>Registrér en betaling</h2>
+        ${category ? `<p>Kategorien ${escape(category.name)} er valgt på forhånd.</p>` : ''}
+        <div class="quick-buttons">
+          ${paymentButton(category, 'Tilføj udgift')}
+          ${category ? '' : paymentButton(null, 'Tilføj indtægt', 'income', 'secondary')}
+        </div>
+      </section>
+    </div>
+    <section class="overview-widgets" aria-labelledby="widgets-title">
+      <div class="section-heading">
+        <h2 id="widgets-title">Dine widgets</h2>
+        <button class="button secondary" data-action="customize-overview">${icon('tune')} Tilpas overblik</button>
       </div>
-      <div class="stack">
-        <section class="panel activity">
-          <div class="panel-heading">${sectionHeading('Seneste betalinger')}
-            <p>Registrerede betalinger i ${monthName(month).split(' ')[0]}.</p>
-          </div>
-          ${transactionList(state, recent)}
-          <a class="activity-link" href="#historik">Se hele historikken ${icon('arrow_forward')}</a>
-        </section>
-        ${paymentButton(null)}
-        ${state.transactions.some(transaction => transaction.example) ? `<div class="example-note">
-          <span>Viser eksempelbetalinger</span><button class="text-link" data-action="clear-examples">Fjern eksempler</button>
-        </div>` : ''}
+      <div class="widget-grid">
+        ${state.widgets.length ? state.widgets.map(widget => overviewWidget(widget, state, month, transactions)).join('')
+          : '<p class="widget-empty">Tilføj en widget for at se mere på dit overblik.</p>'}
       </div>
-    </div>`;
+    </section>`;
+}
+
+const widgetLabels = {
+  category: 'Budgetkategori',
+  recent: 'Seneste transaktioner',
+  history: 'Historikgenvej',
+};
+
+function widgetName(widget, categories) {
+  if (widget.type === 'category') return categories.find(item => item.id === widget.categoryId)?.name || widgetLabels.category;
+  return widgetLabels[widget.type];
+}
+
+export function widgetListView(widgets, categories) {
+  if (!widgets.length) return '<p class="widget-empty">Du har ingen valgfrie widgets.</p>';
+  return `<ol class="widget-editor-list">${widgets.map((widget, index) => {
+    const name = escape(widgetName(widget, categories));
+    return `<li class="widget-editor-row" data-widget-index="${index}">
+      <div class="widget-editor-label"><strong>${name}</strong>
+        ${widget.type === 'category' ? `<label class="inline-field"><span>Størrelse <span class="sr-only">for ${name}</span></span>
+          <select name="size"><option value="compact" ${widget.size === 'compact' ? 'selected' : ''}>Kompakt</option>
+          <option value="large" ${widget.size === 'large' ? 'selected' : ''}>Stor</option></select></label>` : ''}
+      </div>
+      <div class="widget-row-actions">
+        <button type="button" class="icon-button" data-widget-command="up" aria-label="Flyt ${name} op" ${index === 0 ? 'disabled' : ''}>${icon('expand_more', 'arrow-up')}</button>
+        <button type="button" class="icon-button" data-widget-command="down" aria-label="Flyt ${name} ned" ${index === widgets.length - 1 ? 'disabled' : ''}>${icon('expand_more')}</button>
+        <button type="button" class="icon-button" data-widget-command="remove" aria-label="Fjern ${name}">${icon('close')}</button>
+      </div>
+    </li>`;
+  }).join('')}</ol>`;
+}
+
+export function widgetPickerView(state, widgets) {
+  const availableCategories = state.categories.filter(category => {
+    const hasWidget = widgets.some(widget => widget.categoryId === category.id);
+    return !hasWidget && category.id !== state.overviewCategoryId;
+  });
+  const types = Object.keys(widgetLabels).filter(type => {
+    if (type === 'category') return availableCategories.length > 0;
+    return !widgets.some(widget => widget.type === type);
+  });
+  if (!types.length) return '<p class="widget-empty">Alle tilgængelige widgets er tilføjet.</p>';
+  return `<form id="add-widget-form" class="form-stack">
+    <label class="field"><span>Widgettype</span><select name="widgetType" required>
+      <option value="">Vælg en widget</option>
+      ${types.map(type => `<option value="${type}">${widgetLabels[type]}</option>`).join('')}
+    </select></label>
+    <label class="field" id="widget-category-field" hidden><span>Kategori</span>
+      <select name="categoryId" disabled required>${categoryOptions(availableCategories)}</select></label>
+    <button class="button secondary">${icon('add')} Tilføj widget</button>
+  </form>`;
 }
 
 function history(state, month, categoryId = null, allHistory = false, historyFilter = '') {

@@ -2,19 +2,23 @@ import {
   categoryIcons, colors, localDate, money, moneyInput, parseMoney,
   presets, shiftDay, shiftMonth, syncRecurring,
 } from './budget.js';
-import { loadState, saveState } from './storage.js';
-import { escape, formatDate, icon, navigation, pageView } from './views.js';
+import { createStartingState, loadState, saveState } from './storage.js';
+import { escape, formatDate, icon, navigation, pageView, startView, widgetListView, widgetPickerView } from './views.js';
 
 const main = document.querySelector('#main');
 const nav = document.querySelector('#navigation');
+const settingsButton = document.querySelector('#open-settings');
 const paymentDialog = document.querySelector('#payment-dialog');
 const categoryDialog = document.querySelector('#category-dialog');
 const settingsDialog = document.querySelector('#settings-dialog');
 const shortcutDialog = document.querySelector('#shortcut-dialog');
+const widgetsDialog = document.querySelector('#widgets-dialog');
 const status = document.querySelector('#status');
 
 let state = loadState();
 let month = localDate().slice(0, 7);
+let startChoice = '';
+let widgetDraft = [];
 const historyOptions = { allHistory: false, historyFilter: '' };
 let payment;
 let categoryDraft;
@@ -27,9 +31,135 @@ function route() {
 }
 
 function render() {
+  const showStart = !state.onboardingComplete;
+  nav.hidden = showStart;
+  settingsButton.hidden = showStart;
+  if (showStart) {
+    main.innerHTML = startView(startChoice, state.categories);
+    return;
+  }
+
   const current = route();
   main.innerHTML = pageView(state, current, month, historyOptions);
   nav.innerHTML = navigation(current.page === 'kategori' ? 'budget' : current.page);
+}
+
+function focusPageHeading() {
+  const heading = main.querySelector('h1');
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
+function chooseStart(choice) {
+  if (choice === 'example') {
+    finishStart(choice);
+    return;
+  }
+  startChoice = choice;
+  render();
+  focusPageHeading();
+}
+
+function readBudgetInputs(form) {
+  const fields = new FormData(form);
+  const limitText = fields.get('monthlyLimit').trim();
+  const balanceText = (fields.get('startBalance') || '').trim();
+  const monthlyLimit = limitText ? parseMoney(limitText) : null;
+  const startBalance = balanceText ? parseMoney(balanceText) : 0;
+  if (limitText && (monthlyLimit == null || monthlyLimit <= 0)) return null;
+  if (startBalance == null) return null;
+  return { monthlyLimit, startBalance, categoryId: fields.get('categoryId') };
+}
+
+const budgetInputError = 'Brug et beløb som 1.250,50. Budgetgrænsen skal være over 0 kr.';
+
+function saveStartSelection(event) {
+  event.preventDefault();
+  const setup = readBudgetInputs(event.target);
+  if (!setup) {
+    showError(main, budgetInputError);
+    return;
+  }
+  finishStart(startChoice, setup);
+}
+
+function finishStart(choice, setup) {
+  if (!commit(updated => {
+    if (!updated.onboardingComplete) Object.assign(updated, createStartingState(choice, setup));
+  }, main)) return;
+
+  startChoice = '';
+  window.history.replaceState(null, '', '#overblik');
+  render();
+  window.scrollTo(0, 0);
+  focusPageHeading();
+}
+
+function openWidgetEditor() {
+  widgetDraft = state.widgets.map(widget => ({ ...widget }));
+  widgetsDialog.innerHTML = `${heading('widgets-dialog-title', 'Tilpas overblik')}
+    <div class="stack compact">
+      <div id="widget-editor-list"></div>
+      <div id="widget-picker"></div>
+      <p class="form-error" role="alert"></p>
+      <button class="button primary" data-widget-command="save">Gem overblik</button>
+    </div>`;
+  renderWidgetEditor();
+  widgetsDialog.showModal();
+}
+
+function renderWidgetEditor() {
+  widgetsDialog.querySelector('#widget-editor-list').innerHTML = widgetListView(widgetDraft, state.categories);
+  widgetsDialog.querySelector('#widget-picker').innerHTML = widgetPickerView(state, widgetDraft);
+}
+
+function addWidget(event) {
+  event.preventDefault();
+  const fields = new FormData(event.target);
+  const type = fields.get('widgetType');
+  const widget = { type };
+  if (type === 'category') {
+    widget.categoryId = fields.get('categoryId');
+    widget.size = 'compact';
+  }
+  widgetDraft.push(widget);
+  renderWidgetEditor();
+  focusWidgetPicker();
+}
+
+function focusWidgetPicker() {
+  const control = widgetsDialog.querySelector('[name="widgetType"]') ||
+    widgetsDialog.querySelector('[data-widget-command="save"]');
+  control.focus();
+}
+
+function moveWidget(index, command) {
+  const nextIndex = index + (command === 'up' ? -1 : 1);
+  if (nextIndex < 0 || nextIndex >= widgetDraft.length) return;
+  const [widget] = widgetDraft.splice(index, 1);
+  widgetDraft.splice(nextIndex, 0, widget);
+  renderWidgetEditor();
+  const row = widgetsDialog.querySelector(`[data-widget-index="${nextIndex}"]`);
+  const button = row.querySelector(`[data-widget-command="${command}"]:enabled`) ||
+    row.querySelector('.widget-row-actions button:enabled');
+  button.focus();
+}
+
+function removeWidget(index) {
+  widgetDraft.splice(index, 1);
+  renderWidgetEditor();
+  const nextIndex = Math.min(index, widgetDraft.length - 1);
+  const nextButton = widgetsDialog.querySelector(`[data-widget-index="${nextIndex}"] [data-widget-command="remove"]`);
+  if (nextButton) nextButton.focus();
+  else focusWidgetPicker();
+}
+
+function saveWidgetLayout() {
+  if (!commit(updated => { updated.widgets = widgetDraft; }, widgetsDialog)) return;
+  widgetsDialog.close();
+  render();
+  main.querySelector('[data-action="customize-overview"]')?.focus();
+  notify('Overblikket er gemt.');
 }
 
 function notify(message) {
@@ -70,10 +200,12 @@ function paymentTypes(selected) {
   </div>`;
 }
 
-function openPayment(categoryId) {
+function openPayment(categoryId, type = 'expense') {
+  const onOverview = route().page === 'overblik';
+  if (!categoryId && onOverview && type === 'expense') categoryId = state.overviewCategoryId;
   const category = state.categories.find(item => item.id === categoryId);
   payment = {
-    type: category?.type || 'expense', amount: '', date: localDate(), name: '',
+    type: category?.type || type, amount: '', date: localDate(), name: '',
     categoryId: category?.id || '', shortcutId: '', remember: false, recurring: false,
   };
   renderPayment();
@@ -188,12 +320,13 @@ function sameShortcut(first, second) {
 function registerPayment(event) {
   event.preventDefault();
   const amount = parseMoney(payment.amount);
+  const name = payment.name.trim();
   if (amount == null || amount <= 0) {
     showError(paymentDialog, 'Skriv et beløb over 0 kr., fx 125,50.');
     paymentDialog.querySelector('[name="amount"]').focus();
     return;
   }
-  if (!payment.name.trim()) {
+  if (!name) {
     showError(paymentDialog, 'Giv betalingen et navn.');
     paymentDialog.querySelector('[name="name"]').focus();
     return;
@@ -205,29 +338,41 @@ function registerPayment(event) {
     return;
   }
 
-  const fields = { type: payment.type, name: payment.name.trim(), amount, categoryId: payment.categoryId };
+  const fields = { type: payment.type, name, amount, categoryId: payment.categoryId };
   const shortcut = state.shortcuts.find(item => item.id === payment.shortcutId);
   if (payment.remember && shortcut && !sameShortcut(fields, shortcut)) {
-    pendingPayment = fields;
-    shortcutDialog.innerHTML = `${heading('shortcut-title', 'Gem ændringer til genvej?')}
-      <p>Du har ændret en gemt betaling. Vælg, hvordan genvejen skal gemmes.</p>
-      <p class="form-error" role="alert"></p>
-      <div class="stack compact">
-        <button class="button primary" data-action="shortcut-new">Gem som ny</button>
-        <button class="button secondary" data-action="shortcut-replace">Overskriv gemt betaling</button>
-        <button class="button secondary" data-action="close">Tilbage</button>
-      </div>`;
-    shortcutDialog.showModal();
+    showShortcutOptions(fields);
     return;
   }
   finishPayment(fields, 'new');
 }
 
+function showShortcutOptions(fields) {
+  pendingPayment = fields;
+  shortcutDialog.innerHTML = `${heading('shortcut-title', 'Gem ændringer til genvej?')}
+    <p>Du har ændret en gemt betaling. Vælg, hvordan genvejen skal gemmes.</p>
+    <p class="form-error" role="alert"></p>
+    <div class="stack compact">
+      <button class="button primary" data-action="shortcut-new">Gem som ny</button>
+      <button class="button secondary" data-action="shortcut-replace">Overskriv gemt betaling</button>
+      <button class="button secondary" data-action="close">Tilbage</button>
+    </div>`;
+  shortcutDialog.showModal();
+}
+
+function savePaymentShortcut(shortcuts, fields, action) {
+  const shortcutIndex = shortcuts.findIndex(shortcut => shortcut.id === payment.shortcutId);
+  if (action === 'replace' && shortcutIndex >= 0) {
+    shortcuts[shortcutIndex] = { ...fields, id: payment.shortcutId };
+  } else if (!shortcuts.some(shortcut => sameShortcut(fields, shortcut))) {
+    shortcuts.push({ ...fields, id: crypto.randomUUID() });
+  }
+}
+
 function finishPayment(fields, shortcutAction) {
   const future = payment.date > localDate();
-  const id = crypto.randomUUID();
+  const transaction = { ...fields, id: crypto.randomUUID(), date: payment.date };
   const success = commit(updated => {
-    const transaction = { ...fields, id, date: payment.date };
     if (payment.recurring) {
       updated.rules.push(transaction);
       syncRecurring(updated);
@@ -235,13 +380,7 @@ function finishPayment(fields, shortcutAction) {
       updated.transactions.push({ ...transaction, planned: future });
     }
 
-    if (!payment.remember) return;
-    const shortcutIndex = updated.shortcuts.findIndex(shortcut => shortcut.id === payment.shortcutId);
-    if (shortcutAction === 'replace' && shortcutIndex >= 0) {
-      updated.shortcuts[shortcutIndex] = { ...fields, id: payment.shortcutId };
-    } else if (!updated.shortcuts.some(shortcut => sameShortcut(fields, shortcut))) {
-      updated.shortcuts.push({ ...fields, id: crypto.randomUUID() });
-    }
+    if (payment.remember) savePaymentShortcut(updated.shortcuts, fields, shortcutAction);
   }, shortcutDialog.open ? shortcutDialog : paymentDialog);
   if (!success) return;
 
@@ -331,15 +470,12 @@ function openSettings() {
 
 function saveSettings(event) {
   event.preventDefault();
-  const fields = new FormData(event.target);
-  const limitText = fields.get('monthlyLimit').trim();
-  const balanceText = fields.get('startBalance').trim();
-  const monthlyLimit = limitText ? parseMoney(limitText) : null;
-  const startBalance = balanceText ? parseMoney(balanceText) : 0;
-  if ((limitText && (monthlyLimit == null || monthlyLimit <= 0)) || startBalance == null) {
-    showError(settingsDialog, 'Brug et beløb som 1.250,50. Budgetgrænsen skal være over 0 kr.');
+  const settings = readBudgetInputs(event.target);
+  if (!settings) {
+    showError(settingsDialog, budgetInputError);
     return;
   }
+  const { monthlyLimit, startBalance } = settings;
   if (!commit(updated => Object.assign(updated, { monthlyLimit, startBalance }), settingsDialog)) return;
   settingsDialog.close();
   render();
@@ -358,38 +494,58 @@ function completePayment(id) {
   notify('Betaling registreret som gennemført.');
 }
 
+function changeMonth(offset) {
+  month = shiftMonth(month, Number(offset));
+  render();
+  main.querySelector(`[data-action="month"][data-offset="${offset}"]`).focus();
+}
+
+function changeHistoryPeriod(showAll) {
+  historyOptions.allHistory = showAll;
+  render();
+  main.querySelector('[data-action="history-period"][aria-pressed="true"]').focus();
+}
+
+function changePaymentType(type) {
+  if (payment.type === type) return;
+  payment.type = type;
+  payment.categoryId = '';
+  renderPayment();
+  paymentDialog.querySelector(`[data-type="${type}"]`).focus();
+}
+
+function choosePaymentCategory(id) {
+  payment.categoryId = id;
+  renderPayment();
+  paymentDialog.querySelector('#category-picker summary').focus();
+}
+
+function removeExamples() {
+  if (!commit(updated => {
+    updated.transactions = updated.transactions.filter(item => !item.example);
+  })) return;
+  render();
+  notify('Eksempelbetalingerne er fjernet.');
+}
+
+settingsButton.addEventListener('click', openSettings);
+
 document.addEventListener('click', event => {
   const control = event.target.closest('[data-action]');
   if (!control) return;
   const { action, id, type, offset, fromPayment } = control.dataset;
 
   switch (action) {
-    case 'payment': openPayment(id); break;
+    case 'start-choice': chooseStart(id); break;
+    case 'customize-overview': openWidgetEditor(); break;
+    case 'payment': openPayment(id, type); break;
     case 'category': openCategory(id, fromPayment != null, type); break;
     case 'settings': openSettings(); break;
     case 'close': control.closest('dialog').close(); break;
-    case 'month':
-      month = shiftMonth(month, Number(offset));
-      render();
-      main.querySelector(`[data-action="month"][data-offset="${offset}"]`).focus();
-      break;
-    case 'history-period':
-      historyOptions.allHistory = control.hasAttribute('data-all');
-      render();
-      main.querySelector('[data-action="history-period"][aria-pressed="true"]').focus();
-      break;
-    case 'payment-type':
-      if (payment.type === type) break;
-      payment.type = type;
-      payment.categoryId = '';
-      renderPayment();
-      paymentDialog.querySelector(`[data-type="${type}"]`).focus();
-      break;
-    case 'choose-category':
-      payment.categoryId = id;
-      renderPayment();
-      paymentDialog.querySelector('#category-picker summary').focus();
-      break;
+    case 'month': changeMonth(offset); break;
+    case 'history-period': changeHistoryPeriod(control.hasAttribute('data-all')); break;
+    case 'payment-type': changePaymentType(type); break;
+    case 'choose-category': choosePaymentCategory(id); break;
     case 'day': moveDate(Number(offset)); break;
     case 'remember':
       payment.remember = !payment.remember;
@@ -398,56 +554,87 @@ document.addEventListener('click', event => {
     case 'shortcut-new': finishPayment(pendingPayment, 'new'); break;
     case 'shortcut-replace': finishPayment(pendingPayment, 'replace'); break;
     case 'complete': completePayment(id); break;
-    case 'clear-examples':
-      if (commit(updated => { updated.transactions = updated.transactions.filter(item => !item.example); })) {
-        render();
-        notify('Eksempelbetalingerne er fjernet.');
-      }
-      break;
+    case 'clear-examples': removeExamples(); break;
   }
 });
 
-document.addEventListener('input', event => {
+paymentDialog.addEventListener('input', event => {
   const field = event.target;
   if (field.id === 'category-query') {
     paymentDialog.querySelector('.picker-options').innerHTML = categoryResults(field.value);
-  } else if (field.form?.id === 'payment-form' && ['amount', 'name', 'date', 'recurring'].includes(field.name)) {
+  } else if (['amount', 'name', 'date', 'recurring'].includes(field.name)) {
     payment[field.name] = field.type === 'checkbox' ? field.checked : field.value;
     if (field.name === 'date' || field.name === 'recurring') updateDateHint();
-  } else if (field.form?.id === 'category-form' && field.name !== 'preset') {
+  }
+});
+
+categoryDialog.addEventListener('input', event => {
+  const field = event.target;
+  if (field.name !== 'preset') {
     categoryDraft[field.name] = field.name === 'hue' ? Number(field.value) : field.value;
   }
 });
 
-document.addEventListener('change', event => {
+main.addEventListener('change', event => {
   const field = event.target;
-  if (field.id === 'history-filter') {
-    historyOptions.historyFilter = field.value;
-    render();
-    main.querySelector('#history-filter').focus();
-  }
-  if (field.name === 'shortcut') applyShortcut(field.value);
-  if (field.name === 'preset') {
-    const preset = presets.find(item => item.id === field.value);
-    categoryDraft.preset = field.value;
-    if (preset) Object.assign(categoryDraft, { name: preset.name, icon: preset.icon, hue: preset.hue });
-    renderCategory();
-    categoryDialog.querySelector('[name="preset"]').focus();
-  }
+  if (field.id !== 'history-filter') return;
+  historyOptions.historyFilter = field.value;
+  render();
+  main.querySelector('#history-filter').focus();
 });
 
-document.addEventListener('submit', event => {
-  if (event.target.id === 'payment-form') registerPayment(event);
-  if (event.target.id === 'category-form') saveCategory(event);
-  if (event.target.id === 'settings-form') saveSettings(event);
+paymentDialog.addEventListener('change', event => {
+  if (event.target.name === 'shortcut') applyShortcut(event.target.value);
+});
+
+categoryDialog.addEventListener('change', event => {
+  if (event.target.name !== 'preset') return;
+  const preset = presets.find(item => item.id === event.target.value);
+  categoryDraft.preset = event.target.value;
+  if (preset) Object.assign(categoryDraft, { name: preset.name, icon: preset.icon, hue: preset.hue });
+  renderCategory();
+  categoryDialog.querySelector('[name="preset"]').focus();
+});
+
+paymentDialog.addEventListener('submit', registerPayment);
+categoryDialog.addEventListener('submit', saveCategory);
+settingsDialog.addEventListener('submit', saveSettings);
+main.addEventListener('submit', event => {
+  if (event.target.id === 'start-form') saveStartSelection(event);
+});
+
+widgetsDialog.addEventListener('submit', addWidget);
+
+widgetsDialog.addEventListener('click', event => {
+  const button = event.target.closest('[data-widget-command]');
+  if (!button) return;
+  const command = button.dataset.widgetCommand;
+  if (command === 'save') {
+    saveWidgetLayout();
+    return;
+  }
+  const index = Number(button.closest('[data-widget-index]').dataset.widgetIndex);
+  if (command === 'remove') removeWidget(index);
+  else moveWidget(index, command);
+});
+
+widgetsDialog.addEventListener('change', event => {
+  const field = event.target;
+  if (field.name === 'widgetType') {
+    const categoryField = widgetsDialog.querySelector('#widget-category-field');
+    const showCategories = field.value === 'category';
+    categoryField.hidden = !showCategories;
+    categoryField.querySelector('select').disabled = !showCategories;
+  } else if (field.name === 'size') {
+    const index = Number(field.closest('[data-widget-index]').dataset.widgetIndex);
+    widgetDraft[index].size = field.value;
+  }
 });
 
 window.addEventListener('hashchange', () => {
   render();
   window.scrollTo(0, 0);
-  const heading = main.querySelector('h1');
-  heading.tabIndex = -1;
-  heading.focus({ preventScroll: true });
+  focusPageHeading();
 });
 
 function refresh() {

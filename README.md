@@ -6,7 +6,16 @@ En dansk budgetapp i HTML, CSS og JavaScript. Appen gemmer dine oplysninger i br
 
 Kør `npm start` i projektmappen, og åbn [localhost:5173](http://localhost:5173). Du skal have Node.js installeret. Appen bruger ingen npm-pakker. Inter og ikonerne ligger i `assets`.
 
-Ved første start vises eksempelbetalinger og budgetgrænser. **Fjern eksempler** på Overblik fjerner eksempelbetalingerne. Du kan ændre eller fjerne den samlede budgetgrænse under **Budgetindstillinger** og kategorigrænserne på de enkelte kategorisider.
+Første gang vælger du **Ét budget**, **Hele min økonomi** eller **Prøv med eksempeldata**. I de to første forløb er beløbsfelterne valgfrie. Hvis du har eksempelbetalinger, kan du fjerne dem fra Overblik med **Fjern eksempler**. Dine egne betalinger bevares.
+
+Åbn **Tilpas overblik** for at tilføje en budgetkategori, seneste transaktioner eller en genvej til Historik. Brug pilene til at ændre rækkefølgen. Kategorikort kan vises kompakt eller stort. Klik **Gem overblik** for at gemme layoutet i browseren.
+
+Du kan ændre eller fjerne den samlede budgetgrænse under **Budgetindstillinger** og kategorigrænserne på de enkelte kategorisider.
+
+## Fra startvalg og widgets til Overblik
+
+1. I [app.js](app.js) åbner `chooseStart` det valgte forløb. `saveStartSelection` læser og validerer formularen, og `finishStart` bruger `createStartingState` i [storage.js](storage.js) til at oprette den valgte opsætning. `commit` gemmer den, og `render` viser Overblik.
+2. `openWidgetEditor` kopierer det nuværende layout til en kladde. `addWidget`, `moveWidget` og `removeWidget` ændrer kladden. `saveWidgetLayout` gemmer rækkefølgen og indstillingerne. `overview` i [views.js](views.js) viser widgets med beløb beregnet fra månedens registrerede betalinger.
 
 ## Fra formular til budget
 

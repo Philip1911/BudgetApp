@@ -16,18 +16,19 @@
         <span class="brand-icon" aria-hidden="true"></span>
         Budgetmanager
       </a>
-      <button class="settings-button" type="button" data-action="settings">
+      <button id="open-settings" class="settings-button" type="button" aria-label="Budgetindstillinger" hidden>
         <span class="icon" style="--icon: url('assets/icons/tune.svg')" aria-hidden="true"></span>
         <span>Budgetindstillinger</span>
       </button>
     </div>
   </header>
   <main id="main" class="page"></main>
-  <nav id="navigation" class="navigation" aria-label="Hovedmenu"></nav>
+  <nav id="navigation" class="navigation" aria-label="Hovedmenu" hidden></nav>
   <dialog id="payment-dialog" aria-labelledby="payment-title"></dialog>
   <dialog id="category-dialog" aria-labelledby="category-title"></dialog>
   <dialog id="settings-dialog" aria-labelledby="settings-title"></dialog>
   <dialog id="shortcut-dialog" aria-labelledby="shortcut-title"></dialog>
+  <dialog id="widgets-dialog" aria-labelledby="widgets-dialog-title"></dialog>
   <div id="status" class="toast" role="status"></div>
   <noscript>Slå JavaScript til for at åbne Budgetmanager.</noscript>
 </body>
